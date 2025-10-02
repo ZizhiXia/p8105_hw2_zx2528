@@ -1,0 +1,189 @@
+---
+title: "p8105_hw2_zx2528"
+author: "Zizhi Xia"
+date: "2025-10-01"
+output: github_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+
+library(dplyr)
+library(tidyr)
+library(readr)
+library(readxl)
+library(janitor)
+library(lubridate)
+```
+
+Problem 1
+```{r}
+pols <- readr::read_csv("data/fivethirtyeight_datasets/pols-month.csv") |>
+  tidyr::separate(mon, into = c("year","month","day"), sep = "-", convert = TRUE) |>
+  mutate(month = month.name[month],
+         president = if_else(prez_gop == 1, "gop", "dem")) |>
+  select(year, month, president, everything(), -prez_gop, -prez_dem, -day) |>
+  arrange(year, match(month, month.name))
+
+snp <- readr::read_csv("data/fivethirtyeight_datasets/snp.csv") |>
+  tidyr::separate(date, into = c("month","day","year"), sep = "/", convert = TRUE) |>
+  mutate(month = month.name[month]) |>
+  select(year, month, close) |>
+  arrange(year, match(month, month.name))
+
+unemp <- readr::read_csv("data/fivethirtyeight_datasets/unemployment.csv", show_col_types = FALSE) |>
+  tidyr::pivot_longer(Jan:Dec, names_to = "month_abbr", values_to = "unemployment") |>
+  dplyr::mutate(
+    month = month.name[match(month_abbr, month.abb)],
+    year  = Year        
+  ) |>
+  dplyr::select(year, month, unemployment) |>
+  dplyr::arrange(year, match(month, month.name))
+
+
+p1_merged <- pols |>
+  left_join(snp,  by = c("year","month")) |>
+  left_join(unemp, by = c("year","month"))
+
+glimpse(p1_merged)
+```
+The `pols-month` dataset contains information on the number of national politicians who were Democratic or Republican at different levels of government. After cleaning, the dataset has *`r nrow(pols)`* monthly observations and includes variables such as `year`, `month`, the party of the sitting president, and counts of governors, senators, and representatives from each party.  
+
+The `snp` dataset tracks the closing values of the S&P stock index. After cleaning, it includes *`r nrow(snp)`* observations with variables `year`, `month`, and `close`.  
+
+The `unemployment` dataset provides monthly unemployment percentages across years, and after tidying, it contains *`r nrow(unemp)`* observations with variables `year`, `month`, and `unemployment`.  
+
+After merging, the resulting dataset has *`r nrow(p1_merged)`* rows and *`r ncol(p1_merged)`* columns, covering the period from *`r min(p1_merged$year)`* to *`r max(p1_merged$year)`*. Key variables include the political composition of government (`gov_gop`, `sen_dem`, etc.), the monthly S&P closing values, and unemployment rates.  
+
+Problem 2
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(readxl)
+library(janitor)
+library(lubridate)
+
+wheel_path <- "data/202509 Trash Wheel Collection Data.xlsx"
+
+read_wheel <- function(sheet_name, wheel_label) {
+  df <- readxl::read_excel(wheel_path, sheet = sheet_name, skip = 1) |>
+    janitor::clean_names()
+  
+  if (!"sports_balls" %in% names(df)) {
+    df$sports_balls <- NA_real_
+  }
+  
+  if (!"date" %in% names(df) && all(c("year", "month") %in% names(df))) {
+    df$date <- lubridate::make_date(
+      year = as.integer(df$year),
+      month = as.integer(df$month),
+      day = 1L
+    )
+  }
+  
+  df <- df |>
+    dplyr::filter(!is.na(dumpster)) |> 
+    dplyr::mutate(
+      wheel = wheel_label,
+      sports_balls = as.integer(round(sports_balls)),
+      year  = if ("date" %in% names(df)) lubridate::year(date) else as.integer(year),
+      month_num = if ("date" %in% names(df)) lubridate::month(date) else as.integer(month),
+      month = month.name[month_num]
+    ) |>
+    dplyr::relocate(wheel, dumpster, date, year, month, month_num, .before = 1)
+  
+  return(df)
+}
+
+mr      <- read_wheel("Mr. Trash Wheel", "Mr. Trash Wheel")
+prof    <- read_wheel("Professor Trash Wheel", "Professor Trash Wheel")
+gwynnda <- read_wheel("Gwynns Falls Trash Wheel", "Gwynnda")
+
+trash_all <- dplyr::bind_rows(mr, prof, gwynnda) |>
+  dplyr::arrange(wheel, year, month_num)
+
+glimpse(trash_all)
+
+prof_weight <- trash_all |>
+  filter(wheel == "Professor Trash Wheel") |>
+  summarise(total_weight_tons = sum(weight_tons, na.rm = TRUE))
+
+gwyn_jun2022_cigs <- trash_all |>
+  filter(wheel == "Gwynnda", year == 2022, month_num == 6) |>
+  summarise(total_cigarette_butts = sum(cigarette_butts, na.rm = TRUE))
+
+prof_weight
+gwyn_jun2022_cigs
+
+```
+
+The combined Trash Wheel dataset contains *`r nrow(trash_all)`* observations and *`r ncol(trash_all)`* variables.  
+Key variables include the name of the wheel (`wheel`), dumpster identifier (`dumpster`), date information (`date`, `year`, `month`), the weight and volume of trash collected (`weight_tons`, `volume_cubic_yards`), and counts of specific types of waste such as plastic bottles, cigarette butts, and sports balls.  
+
+According to the available data, **Professor Trash Wheel collected a total of `r round(prof_weight$total_weight_tons, 1)` tons of trash**, and **Gwynnda collected `r gwyn_jun2022_cigs$total_cigarette_butts` cigarette butts in June 2022**.
+
+Problem 3
+```{r}
+
+zori <- read_csv("data/zillow_data/Zip_zori_uc_sfrcondomfr_sm_month_NYC.csv", show_col_types = FALSE)
+meta <- read_csv("data/zillow_data/Zip Codes.csv", show_col_types = FALSE)
+
+names(zori)
+names(meta)
+
+zori_tidy <- zori |>
+  pivot_longer(
+    cols = starts_with("20"), 
+    names_to = "date",
+    values_to = "rent"
+  ) |>
+  mutate(
+    date = as.Date(paste0(date, "-01")),   
+    zip  = as.character(RegionName)   
+  ) |>
+  select(zip, date, rent)
+
+meta_tidy <- meta |>
+  rename(
+    zip = ZipCode,
+    borough = County,
+    neighborhood = Neighborhood
+  ) |>
+  mutate(zip = as.character(zip))
+
+zori_all <- zori_tidy |>
+  left_join(meta_tidy, by = "zip")
+
+n_obs <- nrow(zori_all)
+n_zip <- n_distinct(zori_all$zip)
+n_nb  <- n_distinct(zori_all$neighborhood)
+
+zip_missing <- anti_join(meta_tidy, zori_tidy, by = "zip")
+
+zori_change <- zori_all |>
+  filter(date %in% as.Date(c("2020-01-31","2021-01-31"))) |>
+  select(zip, borough, neighborhood, date, rent) |>
+  pivot_wider(names_from = date, values_from = rent, names_prefix = "rent_") |>
+  janitor::clean_names() |>  
+  mutate(change = rent_2021_01_31 - rent_2020_01_31) |>
+  arrange(change) |>
+  slice(1:10)
+
+glimpse(zori_all)
+zip_missing
+zori_change
+
+```
+```{r}
+knitr::kable(zori_change, caption = "Top 10 ZIP codes with largest rent drop (Jan 2020 vs Jan 2021)")
+```
+
+The combined Zillow dataset contains *`r n_obs`* observations across *`r n_zip`* ZIP codes and *`r n_nb`* neighborhoods in New York City.  
+Each record provides the Zillow Observed Rent Index (ZORI) for a given ZIP code and month, along with metadata on borough and neighborhood.  
+
+Some ZIP codes listed in the metadata file are not present in the ZORI dataset (e.g., *`r nrow(zip_missing)`* ZIP codes). These are likely areas where Zillow does not report rent data, such as ZIP codes covering primarily commercial or industrial zones.  
+
+When comparing January 2020 to January 2021, rental prices decreased dramatically in many parts of NYC.  
+The 10 ZIP codes with the largest rent drops are shown in the table below.
+
